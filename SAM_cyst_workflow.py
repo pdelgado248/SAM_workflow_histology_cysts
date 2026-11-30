@@ -23,7 +23,7 @@ class SAM_cyst_workflow:
 
     def __init__(self, imName = False, outputFolder = False, fullKidneyOutputFolder =False, args=False, checkpointPath = "sam_vit_h_4b8939.pth", winProportion=5, largeThresProportion=20,
                  model_type='vit_h', SAM_points_per_side=32, patchBorderScanRange=6, maxNumKidneyPieces=3,
-                 propBorderForStraingthObjects=0.7, bboxSizeThres=100, save=True):
+                 propBorderForStraingthObjects=0.7, bboxSizeThres=100, save=True, fastPostprocessing=True):
         '''
         Loading all the global variables from the inputed arguments
         '''
@@ -39,15 +39,17 @@ class SAM_cyst_workflow:
 
         self.checkpointPath = args.checkpointPath if (args and (args.checkpointPath is not None)) else checkpointPath
         self.winProportion = args.winProportion if (args and (args.winProportion is not None)) else winProportion
-        self.largeThresProportion = args.largeThresProportion if (args is not None and (args.largeThresProportion is not None)) else largeThresProportion
+        self.largeThresProportion = args.largeThresProportion if (args and (args.largeThresProportion is not None)) else largeThresProportion
         self.model_type = args.model_type if (args and (args.model_type is not None)) else model_type
         self.SAM_points_per_side = args.SAM_points_per_side if (args and (args.SAM_points_per_side is not None)) else SAM_points_per_side
         self.patchBorderScanRange = args.patchBorderScanRange if (args and (args.patchBorderScanRange is not None)) else patchBorderScanRange
         self.maxNumKidneyPieces = args.maxNumKidneyPieces if (args and (args.maxNumKidneyPieces is not None)) else maxNumKidneyPieces
-        self.propBorderForStraingthObjects = args.propBorderForStraingthObjects if (args is not None and (args.propBorderForStraingthObjects is not None))\
+        self.propBorderForStraingthObjects = args.propBorderForStraingthObjects if (args and (args.propBorderForStraingthObjects is not None))\
                                             else propBorderForStraingthObjects
         self.bboxSizeThres = args.bboxSizeThres if (args and (args.bboxSizeThres is not None)) else bboxSizeThres
         self.save = args.save if (args and (args.save is not None)) else save
+        # The fast versions give the same masks as the original ones (kept for reference)
+        self.fastPostprocessing = False if (args and args.originalPostprocessing) else fastPostprocessing
 
         
         
@@ -494,6 +496,163 @@ class SAM_cyst_workflow:
         print('\n')
         return mask
 
+    # ------------------------------------------------------------------------------------------------------------------
+    # Fast post-processing. Same rules and same output masks as getFullKidneyMask and refineMask above, which
+    # are kept unchanged for reference (use fastPostprocessing=False or --originalPostprocessing to run them).
+    # ------------------------------------------------------------------------------------------------------------------
+
+    def getFullKidneyMaskFast(self, im):
+        """
+        Same output as getFullKidneyMask. Two changes: the major axis length is only computed for
+        connected components that could pass the length filter, and each convex hull is computed
+        inside the bounding box of its component instead of over the whole image.
+        """
+        t = TicToc()
+        t.tic()
+
+        maxNumKidneyPieces = self.maxNumKidneyPieces
+
+        im = np.mean(im, -1)
+
+        thresh = skimage.filters.threshold_otsu(im)
+        im = 1 * (im <= thresh)
+
+        labels = label(im)
+        props = regionprops(labels)
+
+        minAxisLength = im.shape[1] * (1 / 6)
+
+        # The major axis length (4 * sqrt of the largest eigenvalue of the coordinate covariance) can never
+        # exceed twice the bounding box diagonal, so components with a small bounding box are skipped
+        # without computing it.
+        def canBeLongEnough(prop):
+            minr, minc, maxr, maxc = prop.bbox
+            return 2 * np.hypot(maxr - minr, maxc - minc) > minAxisLength
+
+        largest_regions = sorted(
+            [prop for prop in props if canBeLongEnough(prop) and prop.major_axis_length > minAxisLength],
+            key=lambda x: x.area,
+            reverse=True,
+        )
+
+        if len(largest_regions) > maxNumKidneyPieces:
+            largest_regions = largest_regions[:maxNumKidneyPieces]
+
+        kidneyMask = np.zeros_like(im)
+        for region in largest_regions:
+            minr, minc, maxr, maxc = region.bbox
+            hull = convex_hull_image(region.image)
+            kidneyMask[minr:maxr, minc:maxc][hull] = 1
+
+        print('Full kidney mask created:')
+        t.toc()
+        print('\n')
+
+        return kidneyMask
+
+    def refineMaskFast(self, im, mask, fullKidneyMask):
+        """
+        Same output as refineMask. The original version scans the whole image once per object
+        (np.where and mask == value), which takes most of the run time for images with thousands
+        of cysts. Here the pixels of all objects are grouped by label in a single pass (sorting on
+        the GPU when available), each object is then processed only inside its bounding box, and
+        all deletions are applied at the end in one pass. The per-object rules are unchanged.
+        """
+        t = TicToc()
+        t.tic()
+
+        winProportion = self.winProportion
+        proportionBorder = self.propBorderForStraingthObjects
+        bboxSizeThres = self.bboxSizeThres
+
+        im = np.mean(im, axis=2)
+
+        mask = mask * fullKidneyMask
+
+        Kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], np.float32)
+        Ky = np.array([[1, 2, 1], [0, 0, 0], [-1, -2, -1]], np.float32)
+
+        winSize = np.floor(mask.shape[1] / winProportion).astype(int)
+
+        # Group the pixel indices of every nonzero label. A stable sort keeps the pixels of each label
+        # in row-major order, the same order np.where returns them in the original version.
+        device = torch.device("cuda:0") if torch.cuda.is_available() else torch.device("cpu")
+        flat = torch.from_numpy(np.ascontiguousarray(mask).ravel()).to(device)
+        pixInd = torch.nonzero(flat, as_tuple=True)[0]
+        sortedLabels, order = torch.sort(flat[pixInd], stable=True)
+        pixInd = pixInd[order]
+        values, counts = torch.unique_consecutive(sortedLabels, return_counts=True)
+        pixInd = pixInd.cpu().numpy()
+        values = values.cpu().numpy()
+        counts = counts.cpu().numpy()
+        del flat, sortedLabels, order
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+        rows, cols = np.divmod(pixInd, mask.shape[1])
+        minRow = np.minimum.reduceat(rows, starts)
+        maxRow = np.maximum.reduceat(rows, starts)
+        minCol = np.minimum.reduceat(cols, starts)
+        maxCol = np.maximum.reduceat(cols, starts)
+        grayValues = im.ravel()[pixInd]
+
+        # The original loop skips the first sorted value, which is the background (0). If an image
+        # had no background pixels it would skip the smallest label instead; reproduce that.
+        firstIndex = 0 if np.any(mask == 0) else 1
+
+        toDelete = []
+        for k in range(firstIndex, len(values)):
+            value = values[k]
+            s, e = starts[k], starts[k] + counts[k]
+
+            maskValues = grayValues[s:e]
+            maskValues = maskValues - np.min(maskValues) / np.max(maskValues)
+            homStd = np.std(maskValues)
+
+            # Bounding box as in the original version (the last row and column are excluded)
+            bbox = (mask[minRow[k]:maxRow[k], minCol[k]:maxCol[k]] == value).astype(mask.dtype)
+
+            if homStd >= 45:
+                toDelete.append(value)
+                continue
+
+            if (bbox.shape[0] != 0) and (bbox.shape[1] != 0):
+                bboxPadded = np.zeros([bbox.shape[0] + 2, bbox.shape[1] + 2])
+                bboxPadded[1:-1, 1:-1] = bbox
+
+                bordersAlong0 = ndimage.convolve(bboxPadded, Ky)[1:-1, 1:-1]
+                bordersAlong1 = ndimage.convolve(bboxPadded, Kx)[1:-1, 1:-1]
+
+                size0 = bbox.shape[0]
+                size1 = bbox.shape[1]
+                largeEnough = (size0 >= bboxSizeThres) and (size1 >= bboxSizeThres)
+
+                # Long vertical straight border in some column (only for large enough bounding boxes)
+                colThres = np.floor(size0 * proportionBorder)
+                verticalBorder = largeEnough and (
+                    np.any(np.count_nonzero(bordersAlong1 == 4, axis=0) >= colThres)
+                    or np.any(np.count_nonzero(bordersAlong1 == -4, axis=0) >= colThres)
+                )
+
+                # Long horizontal straight border in some row
+                rowThres = np.floor(winSize / 12)
+                horizontalBorder = (
+                    np.any(np.count_nonzero(bordersAlong0 == 4, axis=1) >= rowThres)
+                    or np.any(np.count_nonzero(bordersAlong0 == -4, axis=1) >= rowThres)
+                )
+
+                if verticalBorder or horizontalBorder:
+                    toDelete.append(value)
+
+        if len(toDelete) > 0:
+            mask[np.isin(mask, toDelete)] = 0
+
+        print('Mask refined:')
+        t.toc()
+        print('\n')
+        return mask
+
     def displayImages(self, im, mask, fullKidneyMask):
         '''
         Display the original image, the full kidney mask and the cysts mask
@@ -542,11 +701,13 @@ class SAM_cyst_workflow:
         # Correct the patches' borders
         imMask = self.correctPatchBorders(imMask)
 
-        # Extract the full kidney mask
-        fullKidneyMask = self.getFullKidneyMask(im)
-
-        # Refine the cysts mask
-        imMask = self.refineMask(im, imMask, fullKidneyMask)
+        # Extract the full kidney mask and refine the cysts mask
+        if self.fastPostprocessing:
+            fullKidneyMask = self.getFullKidneyMaskFast(im)
+            imMask = self.refineMaskFast(im, imMask, fullKidneyMask)
+        else:
+            fullKidneyMask = self.getFullKidneyMask(im)
+            imMask = self.refineMask(im, imMask, fullKidneyMask)
 
         # If the save option is activated, save the masks
         if save:
@@ -640,6 +801,11 @@ if __name__ == "__main__":
         "--save",
         type=bool,
         help="If true, the masks will be saved in the corresponding output folder"
+    )
+    parser.add_argument(
+        "--originalPostprocessing",
+        action="store_true",
+        help="Use the original (slower) kidney mask and refinement steps. The output masks are the same"
     )
 
     print("Parsing the arguments")

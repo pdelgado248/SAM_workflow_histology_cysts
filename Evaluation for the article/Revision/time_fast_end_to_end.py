@@ -15,6 +15,15 @@ sys.path.insert(0, repo)
 import SAM_cyst_workflow as W  # noqa: E402
 
 ckpt = os.environ.get("SAM_CHECKPOINT", "sam_vit_h_4b8939.pth")
+def n_windows(length, win):
+    """Number of patches along one dimension, as in applySAMHistoSeg: a strip shorter
+    than a patch at the end is joined to the last patch."""
+    n, start = 1, 0
+    while length >= start + 2 * win:
+        n, start = n + 1, start + win
+    return n
+
+
 res = []
 for img in sys.argv[3:]:
     wf = W.SAM_cyst_workflow(imName=img, checkpointPath=ckpt, save=False, args=None)
@@ -31,7 +40,7 @@ for img in sys.argv[3:]:
     T["total"] = time.perf_counter() - t0
     win = int(np.floor(im.shape[1] / wf.winProportion))
     res.append(dict(image=os.path.basename(img), shape=list(im.shape), patch_size_px=win,
-                    n_patches=int(np.ceil(im.shape[0] / win) * np.ceil(im.shape[1] / win)),
+                    n_patches=n_windows(im.shape[0], win) * n_windows(im.shape[1], win),
                     n_cysts=int(len(np.unique(m)) - 1),
                     device="cuda" if torch.cuda.is_available() else "cpu", torch_threads=torch.get_num_threads(),
                     peak_gpu_mem_GB=torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else None,

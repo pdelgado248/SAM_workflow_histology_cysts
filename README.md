@@ -22,6 +22,32 @@ The checkpoint for SAM's pretrained weights has been downloaded from https://dl.
 To run SAM efficiently, using a GPU is recommended, hence the CUDA package should be installed if possible to connect to an available GPU. This and other required packages can be installed from the requirements.txt file, corresponding to the packages of the anaconda environment where the code was developed.
 
 
+## Parameters
+
+All parameters are defined relative to the image width $W$ (in pixels) and were set for images with a pixel size of about 2 µm (H&E, 20× scan exported at the 4× downsampled level). Images acquired at a different resolution should be resampled to about 2 µm/pixel before processing.
+
+| Step | Parameter | Value (argument of `SAM_cyst_workflow`) |
+|---|---|---|
+| Patch division | Patch side | w = ⌊W/5⌋ (`winProportion` = 5) |
+| SAM | Model and weights | ViT-H, `sam_vit_h_4b8939.pth` (`model_type`, `checkpointPath`) |
+| | Point prompts per patch | 32 × 32 (`SAM_points_per_side`) |
+| | Other settings | Defaults of the official implementation |
+| Size filtering | Maximum object area | w²/20 (`largeThresProportion` = 20) |
+| Border correction | Band scanned at each patch border | 6 pixels (`patchBorderScanRange`) |
+| Kidney masking | Threshold | Otsu, on the mean of R, G and B |
+| | Minimum major axis of a kidney region | W/6 |
+| | Maximum number of kidney regions | 3 (`maxNumKidneyPieces`) |
+| Intensity homogeneity | Maximum grey-level standard deviation | 45 (0–255 scale) |
+| Straight-edge analysis | Minimum bounding box for vertical borders | 100 × 100 pixels (`bboxSizeThres`) |
+| | Vertical border length | 70% of the bounding box height (`propBorderForStraingthObjects`) |
+| | Horizontal border length | ⌊w/12⌋ |
+
+Patches do not overlap; when the strip left at the end of a row or column is narrower than a patch, it is joined to the last patch.
+
+## Processing time
+
+On an NVIDIA GeForce RTX 3090 with an AMD Ryzen 7 3800X, a whole-slide image of 7,000–10,500 × 7,600–9,000 pixels takes 1.5–2.3 min on the GPU (peak GPU memory 8–10 GB, so a 12 GB card is sufficient) and 38–53 min on the CPU only. The post-processing uses the fast implementation by default; the original implementation, which gives identical masks, can be selected with `fastPostprocessing=False` or `--originalPostprocessing`.
+
 ## Running the code
 
 ### Applying the method

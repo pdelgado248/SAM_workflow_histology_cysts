@@ -12,6 +12,8 @@ Scripts used for the analyses added to the revised manuscript. They use the same
 
 The input folder contains `Ground Truth/` and `Cystanalyser and SAM Segmentations/`.
 
+`fig4_strict.py <Data for SAM comparison dir> <patch file name> <output png>` draws Figure 4 of the revised manuscript: one patch with the masks of both methods, matched one to one, with all objects and after removing objects smaller than 40 µm in equivalent diameter.
+
 ## Evaluation on CystImagesDB
 
 Public dataset: https://gitlab.citius.gal/analyser/cystimagesdb (kidney subset, `Kidney.zip`).

@@ -22,7 +22,7 @@ KID, PRED, CSV, OUT = sys.argv[1:5]
 df = pd.read_csv(CSV)
 df["f1"] = 2 * df.tp / (2 * df.tp + df.fp + df.fn)
 order = ["MildCystic", "Cystic", "SeverelyCystic"]
-names = {"MildCystic": "Mild cystic", "Cystic": "Cystic", "SeverelyCystic": "Severely cystic"}
+names = {"MildCystic": "Mildly cystic", "Cystic": "Cystic", "SeverelyCystic": "Severely cystic"}
 fig, ax = plt.subplots(3, 3, figsize=(15, 11.5))
 for i, sev in enumerate(order):
     d = df[df.severity == sev].sort_values("f1").reset_index(drop=True)
@@ -48,5 +48,5 @@ for i, sev in enumerate(order):
             ax[i, j].set_title(t, fontsize=12)
     ax[i, 0].set_ylabel(f"{names[sev]}\n{stem} (F1 = {row.f1:.2f})", fontsize=12)
 plt.tight_layout()
-plt.savefig(OUT, dpi=110)
+plt.savefig(OUT, dpi=250)
 print("saved", OUT)

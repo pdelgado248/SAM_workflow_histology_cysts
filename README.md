@@ -46,7 +46,7 @@ Patches do not overlap; when the strip left at the end of a row or column is nar
 
 ## Processing time
 
-On an NVIDIA GeForce RTX 3090 with an AMD Ryzen 7 3800X, a whole-slide image of 7,000–10,500 × 7,600–9,000 pixels takes 1.5–2.3 min on the GPU (peak GPU memory 8–10 GB, so a 12 GB card is sufficient) and 38–53 min on the CPU only. The post-processing uses the fast implementation by default; the original implementation, which gives identical masks, can be selected with `fastPostprocessing=False` or `--originalPostprocessing`.
+On an NVIDIA GeForce RTX 3090 with an AMD Ryzen 7 3800X, a whole-slide image of about 7,600–9,000 × 7,200–10,500 pixels (width × height) takes 1.5–2.3 min on the GPU (peak GPU memory allocated by PyTorch 8–10 GB, so a 12 GB card should be sufficient) and 38–53 min on the CPU only. The post-processing uses the fast implementation by default; the original implementation, which gives identical masks, can be selected with `fastPostprocessing=False` or `--originalPostprocessing`.
 
 ## Running the code
 
@@ -58,7 +58,7 @@ It is necessary to provide the path to your image, as well as a path for the pre
 
 ### Scripts to obtain the article's results
 
-Within the folder "Evaluation for the article" are a series of Notebooks that have been used to obtain the results presented in the article. 
+Within the folder "Evaluation for the article" are a series of Notebooks that have been used to obtain the results presented in the article. The subfolder "Evaluation for the article/Revision" contains the scripts of the analyses added in the revised manuscript (comparison with CystAnalyser, evaluation on CystImagesDB, verification and timing of the fast post-processing); see its README.
 
 
 

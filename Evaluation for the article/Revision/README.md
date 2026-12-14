@@ -8,7 +8,9 @@ Scripts used for the analyses added to the revised manuscript. They use the same
 
 - Reproduces the precision, recall and F1 score of the original comparison.
 - Recomputes them with strict one-to-one matching (optimal assignment, IoU > 0.5), with bootstrap 95% confidence intervals over patches and paired Wilcoxon tests.
-- Repeats the evaluation after removing objects below a minimum size (equivalent radius 3 to 15 px) from both predictions and the ground truth.
+- Repeats the evaluation after removing objects below a minimum size (equivalent radius 3 to 15 px, i.e. equivalent diameter 12 to 60 µm) from both predictions and the ground truth.
+
+`per_patch_by_size.py <Data for SAM comparison dir> [output csv]` compares the two methods patch by patch at each minimum size: number of patches in which the SAM workflow has the higher F1 score and the lower difCAP, with Wilcoxon signed-rank tests.
 
 The input folder contains `Ground Truth/` and `Cystanalyser and SAM Segmentations/`.
 
@@ -24,7 +26,10 @@ Public dataset: https://gitlab.citius.gal/analyser/cystimagesdb (kidney subset, 
 
    In both configurations the kidney mask is replaced by the whole image, because the dataset images are fields of view inside the tissue.
 2. `eval_cystimagesdb.py <Kidney dir> <prediction dir> <output csv>` evaluates the predictions against the XML annotations, per severity class and overall.
-3. `fig_cystimagesdb.py <Kidney dir> <prediction dir> <per-image csv> <output png>` shows the image with the median F1 score in each severity class.
+3. `fig_cystimagesdb.py <Kidney dir> <prediction dir> <per-image csv> <output png>` shows the image with the median F1 score in each severity class (Figure 5).
+4. `cidb_border.py <Kidney dir> <prediction dir>` counts the large annotated cysts (equivalent diameter ≥ 200 µm) that are missed and lie within 10 px of the image edge.
+
+The pixel size of the CystImagesDB images (0.416 µm) was measured from the scale bars printed on the images.
 
 `eval_helpers.py` holds the functions shared by these scripts.
 
@@ -36,3 +41,7 @@ Public dataset: https://gitlab.citius.gal/analyser/cystimagesdb (kidney subset, 
 2. `verify_fast_postprocessing.py synthetic <repository dir>` compares the original and fast functions on synthetic label images with edge cases.
 3. `verify_fast_postprocessing.py slide <repository dir> <image.tif> <output dir>` runs the fast post-processing on the saved SAM output and checks that the masks are identical, pixel by pixel, to those of the original code.
 4. `time_fast_end_to_end.py <repository dir> <output json> <image.tif> [...]` times each step of the complete workflow. Set `CUDA_VISIBLE_DEVICES=""` to measure on the CPU only.
+
+## Statistics of the longitudinal study
+
+`holm_correction.py "<Histology cuts data.ipynb>"` applies a Holm correction to the consecutive-time-point ANOVA p-values saved in the outputs of the notebook, within each metric.
